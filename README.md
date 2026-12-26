@@ -1,5 +1,12 @@
 # 🤖 AI Code Review & DevOps Assistant Bot
 
+[![Telegram Bot](https://img.shields.io/badge/Telegram-@struzhkacodereview__bot-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/struzhkacodereview_bot)
+[![CI Pipeline](https://img.shields.io/github/actions/workflow/status/struzhkadev/CodeReviewBot/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI%20Build)](https://github.com/struzhkadev/CodeReviewBot/actions)
+[![Docker](https://img.shields.io/badge/Docker-Multi--Stage-2496ED?style=for-the-badge&logo=docker&logoColor=white)](#)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](#)
+
+> 🚀 **Живое демо (Production на Render):** протестировать бота вживую можно прямо сейчас в Telegram — **[@struzhkacodereview_bot](https://t.me/struzhkacodereview_bot)** (отправь `/start` или `/analyze owner/repo` для ИИ-аудита любого публичного репозитория).
+
 Автономный бот-помощник для автоматического ревью Pull Request'ов, поиска утечек секретов, глубокого аудита GitHub-репозиториев и рассылки командных дайджестов в Telegram.
 
 Проект спроектирован по принципам **12-Factor App** (идентичное PostgreSQL-окружение локально и в проде, конфигурация через ENV, stateless-контейнер) и упакован в защищённый **Multi-Stage Docker-образ**.
