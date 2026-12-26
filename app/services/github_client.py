@@ -268,10 +268,10 @@ class GitHubClient:
             if item.get("type") == "blob"
         ]
 
-        selected_paths = _select_files_for_audit(tree_items, max_files=18)
+        selected_paths = _select_files_for_audit(tree_items, max_files=14)
         fetched_files: list[dict[str, str]] = []
         total_chars = 0
-        max_total_chars = 65_000
+        max_total_chars = 42_000
 
         for path in selected_paths:
             if total_chars >= max_total_chars:
@@ -279,7 +279,7 @@ class GitHubClient:
             content = await self.get_file_content(repo_full_name, path, ref=default_branch)
             if not content:
                 continue
-            snippet = content[:8_000]
+            snippet = content[:5_500]
             fetched_files.append({"path": path, "content": snippet})
             total_chars += len(snippet)
 

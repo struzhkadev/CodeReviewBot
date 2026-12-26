@@ -10,7 +10,26 @@ logger = logging.getLogger(__name__)
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
-EXCLUDED_MODEL_KEYWORDS = ("embedding", "tts", "imagen", "image", "audio", "aqa", "veo", "bisheng")
+EXCLUDED_MODEL_KEYWORDS = (
+    "embedding",
+    "tts",
+    "imagen",
+    "image",
+    "audio",
+    "aqa",
+    "veo",
+    "bisheng",
+    "robotics",
+    "computer-use",
+    "learnlm",
+)
+
+FALLBACK_MODELS = (
+    "gemini-flash-latest",
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash-lite",
+    "gemini-helium",
+)
 
 
 def _clean_model_id(raw: str) -> str:
@@ -28,7 +47,7 @@ class GeminiReviewer:
                 "Content-Type": "application/json",
                 "x-goog-api-key": self._api_key,
             },
-            timeout=90.0,
+            timeout=httpx.Timeout(connect=10.0, read=45.0, write=15.0, pool=10.0),
         )
 
     @property
@@ -63,21 +82,23 @@ class GeminiReviewer:
             low = name.lower()
             if low == "gemini-flash-latest":
                 return (0, name)
-            if "helium" in low:
+            if low == "gemini-flash-lite-latest":
                 return (1, name)
-            if "flash" in low and "lite" not in low:
+            if "flash-lite" in low:
                 return (2, name)
             if "flash" in low:
                 return (3, name)
-            return (4, name)
+            if "helium" in low:
+                return (4, name)
+            return (5, name)
 
         candidates.sort(key=_rank)
-        logger.info("Auto-discovered Gemini models for key: %s", candidates[:6])
-        return candidates[:5]
+        logger.info("Auto-discovered Gemini models for key: %s", candidates[:8])
+        return candidates[:6]
 
     async def _generate(self, system_instruction: str, user_prompt: str, temperature: float = 0.2) -> str:
         seed_models: list[str] = []
-        for m in (self._working_model, self._model, "gemini-flash-latest", "gemini-helium"):
+        for m in (self._working_model, self._model, *FALLBACK_MODELS):
             if m and m not in seed_models:
                 seed_models.append(m)
 
@@ -86,11 +107,12 @@ class GeminiReviewer:
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {
                 "temperature": temperature,
-                "maxOutputTokens": 4096,
+                "maxOutputTokens": 8192,
             },
         }
 
-        last_err = ""
+        last_err = "unknown error"
+        last_status: int | None = None
         discovered_added = False
         idx = 0
 
@@ -104,42 +126,97 @@ class GeminiReviewer:
                         f"/models/{model_name}:generateContent",
                         json=payload,
                     )
-                    if resp.status_code in (429, 503) and attempt == 1:
-                        await asyncio.sleep(3.0)
-                        continue
-                    if resp.status_code == 404:
-                        last_err = f"HTTP 404 (model={model_name})"
-                        logger.warning("Gemini model %s returned 404; trying fallback.", model_name)
+
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        last_status = resp.status_code
+                        last_err = f"HTTP {resp.status_code} ({model_name})"
+                        if self._working_model == model_name:
+                            self._working_model = None
+                        logger.warning(
+                            "Gemini model %s busy/overloaded (HTTP %d, attempt %d/2).",
+                            model_name,
+                            resp.status_code,
+                            attempt,
+                        )
+                        if attempt == 1 and resp.status_code == 503:
+                            await asyncio.sleep(2.0)
+                            continue
                         if not discovered_added:
                             discovered_added = True
                             for dm in await self._discover_available_models():
                                 if dm not in seed_models:
                                     seed_models.append(dm)
                         break
+
+                    if resp.status_code == 404:
+                        last_status = 404
+                        last_err = f"HTTP 404 ({model_name})"
+                        if self._working_model == model_name:
+                            self._working_model = None
+                        logger.warning("Gemini model %s returned 404; switching model.", model_name)
+                        if not discovered_added:
+                            discovered_added = True
+                            for dm in await self._discover_available_models():
+                                if dm not in seed_models:
+                                    seed_models.append(dm)
+                        break
+
                     resp.raise_for_status()
                     data = resp.json()
                     candidates = data.get("candidates") or []
                     if not candidates:
-                        return "⚠️ Gemini не вернул ответ (пустой список кандидатов)."
+                        block_reason = ((data.get("promptFeedback") or {}).get("blockReason")) or "empty candidates"
+                        last_err = f"blocked/empty ({model_name}: {block_reason})"
+                        break
+
                     parts = (candidates[0].get("content") or {}).get("parts") or []
-                    text = "".join(p.get("text", "") for p in parts).strip()
+                    visible_parts = [p.get("text", "") for p in parts if not p.get("thought")]
+                    text = "".join(visible_parts).strip()
+                    if not text:
+                        text = "".join(p.get("text", "") for p in parts).strip()
+
                     if text:
                         if self._working_model != model_name:
-                            logger.info("Locked active Gemini model: %s", model_name)
+                            logger.info("Active Gemini model set to: %s", model_name)
                             self._working_model = model_name
                         return text
-                    return "⚠️ Пустой текстовый ответ от модели."
-                except httpx.HTTPStatusError as exc:
-                    body_preview = exc.response.text[:180]
-                    last_err = f"HTTP {exc.response.status_code} ({model_name}): {body_preview}"
-                    logger.warning("Gemini request failed: %s", last_err)
-                    break
-                except Exception as exc:
-                    last_err = str(exc)
-                    logger.warning("Gemini request error (model=%s): %s", model_name, exc)
+
+                    last_err = f"empty text response ({model_name})"
                     break
 
-        return f"⚠️ Не удалось получить ответ от Gemini API ({last_err}). Проверь `GEMINI_API_KEY` и лимиты."
+                except httpx.TimeoutException as exc:
+                    last_err = f"Timeout ({model_name}: {type(exc).__name__})"
+                    if self._working_model == model_name:
+                        self._working_model = None
+                    logger.warning("Gemini timeout on %s (attempt %d): %s", model_name, attempt, type(exc).__name__)
+                    if not discovered_added:
+                        discovered_added = True
+                        for dm in await self._discover_available_models():
+                            if dm not in seed_models:
+                                seed_models.append(dm)
+                    break
+                except httpx.HTTPStatusError as exc:
+                    last_status = exc.response.status_code
+                    body_preview = exc.response.text[:140].replace("\n", " ")
+                    last_err = f"HTTP {exc.response.status_code} ({model_name}): {body_preview}"
+                    logger.warning("Gemini HTTP error: %s", last_err)
+                    if exc.response.status_code in (400, 401, 403):
+                        # Auth/invalid key errors won't be fixed by switching models
+                        if "API_KEY" in body_preview.upper() or exc.response.status_code == 401:
+                            return f"⚠️ Ошибка авторизации Gemini API ({last_err}). Проверь `GEMINI_API_KEY`."
+                    break
+                except Exception as exc:
+                    detail = str(exc).strip()
+                    last_err = f"{type(exc).__name__} ({model_name})" + (f": {detail}" if detail else "")
+                    logger.warning("Gemini unexpected error: %s", last_err)
+                    break
+
+        if last_status in (429, 503):
+            return (
+                f"⏳ Серверы Google Gemini сейчас перегружены или достигнут минутный лимит бесплатного тарифа "
+                f"({last_err}). Подожди 30–60 секунд и повтори запрос."
+            )
+        return f"⚠️ Не удалось получить ответ от Gemini API ({last_err})."
 
     async def review_pull_request(
         self,
@@ -168,7 +245,7 @@ class GeminiReviewer:
             status = f.get("status", "modified")
             patch = f.get("patch") or "(бинарный файл или слишком большой diff)"
             snippet = f"### File: `{fname}` ({status})\n```diff\n{patch[:3500]}\n```\n"
-            if total_chars + len(snippet) > 45_000:
+            if total_chars + len(snippet) > 40_000:
                 diff_chunks.append("\n...(часть файлов опущена из-за размера PR)...")
                 break
             diff_chunks.append(snippet)
