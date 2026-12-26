@@ -247,6 +247,18 @@ class GitHubClient:
             f"/repos/{repo_full_name}/git/trees/{default_branch}",
             params={"recursive": "1"},
         )
+        if tree_resp.status_code in (404, 409):
+            return {
+                "full_name": repo_full_name,
+                "description": repo_info.get("description") or "Пустой репозиторий (нет коммитов)",
+                "default_branch": default_branch,
+                "languages": languages,
+                "stars": repo_info.get("stargazers_count", 0),
+                "open_issues": repo_info.get("open_issues_count", 0),
+                "total_files_count": 0,
+                "file_tree": [],
+                "sampled_files": [],
+            }
         tree_resp.raise_for_status()
         tree_items = tree_resp.json().get("tree", [])
 

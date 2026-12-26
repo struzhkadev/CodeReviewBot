@@ -425,7 +425,7 @@ async def _build_status_html(ctx: BotContext, chat_id: int) -> str:
         f"🗄 PostgreSQL: {'🟢 Connected' if db_ok else '🔴 Error'}",
         f"🛡 Gitleaks binary: {'🟢 Installed' if gitleaks_ok else '🟡 Fallback (Regex)'}",
         f"🧹 Ruff linter: {'🟢 Installed' if ruff_ok else '🟡 Not in PATH'}",
-        f"🧠 LLM: <code>{html.escape(ctx.settings.gemini_model)}</code>",
+        f"🧠 LLM: <code>{html.escape(ctx.gemini.active_model)}</code>",
         f"📦 Отслеживаемых репо: <b>{len(repos)}</b>",
         f"⏰ Дайджест чата: <b>{freq_str}</b>\n",
     ]

@@ -19,7 +19,7 @@ class Settings(BaseSettings):
         ...,
         validation_alias=AliasChoices("GEMINI_API_KEY", "LLM_API_KEY"),
     )
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-flash-latest", alias="GEMINI_MODEL")
 
     database_url: str = Field(
         default="postgresql://postgres:postgres@localhost:5432/codereview",

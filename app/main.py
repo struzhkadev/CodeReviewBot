@@ -168,7 +168,7 @@ async def healthcheck() -> JSONResponse:
             "gitleaks": is_tool_available("gitleaks"),
             "ruff": is_tool_available("ruff"),
         },
-        "llm_model": settings.gemini_model,
+        "llm_model": state.gemini.active_model,
     }
     status_code = 200 if db_healthy else 503
     return JSONResponse(content=payload, status_code=status_code)
